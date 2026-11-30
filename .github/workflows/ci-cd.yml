@@ -1,0 +1,78 @@
+name: CI/CD GitHub Pages
+
+on:
+  push:
+    branches: [main]
+
+# Permisos mínimos por defecto: solo lectura del repositorio.
+permissions:
+  contents: read
+
+# Un único despliegue de Pages a la vez, sin cancelar el que está en curso.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          # Node 24 es LTS y cumple los motores de Vite 8 y Vitest 5.
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar pruebas
+        run: npm test
+
+      - name: Comprobar tipos (si aplica)
+        shell: bash
+        run: |
+          if [ -f tsconfig.json ]; then
+            if [ -x node_modules/.bin/tsc ]; then
+              npx --no-install tsc --noEmit
+            else
+              echo "::warning::Hay tsconfig.json pero TypeScript no está instalado; se omite la comprobación de tipos."
+            fi
+          else
+            echo "No hay tsconfig.json: el proyecto es JavaScript y no aplica comprobación de tipos."
+          fi
+
+      - name: Construir el sitio
+        run: npm run build
+
+      - name: Empaquetar dist para Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  cd:
+    name: CD
+    needs: ci
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Publicar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
